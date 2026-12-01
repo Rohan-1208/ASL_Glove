@@ -1,106 +1,209 @@
-
 <div align="center">
-  <h1>Smart Sign Language Glove Translator</h1>
-  <img src="images/SmartSignPic1.jpg" alt="Screenshot" width="30%">
-  <img src="images/SmartSignPic4.png" alt="Screenshot" width="50%">
-    https://www.youtube.com/watch?v=jdae4z19YxA
+
+# ASL Glove: Sign Language to Speech
+
+**A pair of sensor gloves that turn hand signs into spoken sentences, live, with a 3D view of both hands.**
+
+![ESP32](https://img.shields.io/badge/ESP32-Arduino-E7352C?logo=espressif&logoColor=white)
+![PlatformIO](https://img.shields.io/badge/PlatformIO-firmware-F5822A?logo=platformio&logoColor=white)
+![Three.js](https://img.shields.io/badge/Three.js-3D%20hands-000000?logo=threedotjs&logoColor=white)
+![Python](https://img.shields.io/badge/Python-USB%20bridge-3776AB?logo=python&logoColor=white)
+![Web Speech](https://img.shields.io/badge/Web%20Speech-voice%20output-6E40C9)
+
+<img src="docs/dashboard.jpg" alt="Glove Translator dashboard showing two 3D hands and the translated sign I love you" width="80%">
+
 </div>
 
-The Smart Sign Language Glove is an innovative wearable device designed to bridge the communication gap for individuals who use sign language by translating gestures into spoken or text-based output. At its core, the ESP32 microcontroller acts as the central processing unit, facilitating real-time data acquisition from flex sensors and gyroscope/accelerometer modules. These inputs are analyzed and processed to accurately interpret sign language gestures and deliver the corresponding spoken or textual translation.
-This project was completed within a month, combining foundational principles with newly acquired skills. The key technical components include the implementation of machine learning algorithms (K-Nearest Neighbors), asynchronous HTTP communication protocols, optimized data structures, 3D modeling with AutoCAD, advanced data acquisition techniques, and embedded systems development.
+Each glove has five flex sensors (one per finger) and a motion sensor on an ESP32. Plug both gloves into a laptop
+over USB, open the dashboard, and sign: the page reads every finger as **bent or straight**, mirrors your hands in
+3D, and **speaks the translation out loud**.
 
-
-
-## Table of Contents 
-
-- [KNN Model](#KNN-Model)
-- [Webserver](#Webserver)
-- [Hardware](#Hardware)
-- [3D Hand Model](#3D_Hand_Model)
-- [Future Improvements](#Future_Improvements)
-- [References](#References)
-
-
-## KNN-Model
-The sensor data is stored in queues over a period of 3 seconds to capture the full range of motion for a phrase. Before running the KNN prediction model, the sensor readings are normalized to ensure consistency across variations in the user’s hand size, movements, and sensor value ranges. This normalization step ensures the system’s robustness and reliability. The processed data is then fed into a K-Nearest Neighbors (KNN) machine learning model for gesture classification.
-The KNN algorithm operates by comparing the feature vector of the current gesture to the stored training data, calculating the Euclidean distance between the new data point and all points in the training set. It then identifies the k nearest neighbors and assigns the gesture the most frequently occurring label among them. To ensure prediction accuracy, a confidence score is computed, and only predictions with a confidence score of 80% or higher are considered valid. The system supports both training and prediction modes and transmits recognized gestures to a connected web server via an API. This enables dynamic visualization, translation, or seamless integration with other applications, making it a practical and efficient real-time translation tool that bridges communication gaps for sign language users.
+- **One glove:** 32 hand shapes, each a word ("Hello", "Thank you", "I love you", …). Waving says "Bye".
+- **Two gloves:** 32 × 32 = **1,024 sentences**. The left hand picks the sentence, the right hand picks who you
+  say it to: *"Thank you for coming, respected judges."*
+- **Teach your own signs** in the browser (finger bends + hand motion), no coding needed.
 
 <div align="center">
-  <img src="images/SmartSignPic6.png" alt="Screenshot" width="40%"> 
-   <img src="images/SmartSignPic7.png" alt="Screenshot" width="60%">
+<img src="docs/hand-shapes.png" alt="Six example hand shapes: Hello, Yes, I love you, Call me, Peace, OK" width="90%">
+<br><sub>Shape codes read thumb → pinky; 1 = straight, 0 = bent. Full picture guide: <a href="Sign_Guide.docx">Sign_Guide.docx</a></sub>
 </div>
 
+## Contents
 
-## Webserver
+- [How it works](#how-it-works)
+- [Hardware](#hardware)
+- [Quick start](#quick-start)
+- [Using the dashboard](#using-the-dashboard)
+- [What the signs say](#what-the-signs-say)
+- [Tuning a glove](#tuning-a-glove)
+- [Project structure](#project-structure)
+- [Credits](#credits)
 
-The web server for this project integrates two key components. The client-side code, written in JavaScript, runs in the browser to handle the 3D hand model. The server-side code on the ESP32 manages communication with the client. This setup allows for real-time interaction, where physical hand gestures are accurately represented through a dynamic 3D model rendered in the browser.
-### Web Client (JavaScript):
-Three.js Setup: The code uses the Three.js library for 3D rendering, loading a GLTF model of a hand (hand.glb) and adjusting its properties, such as scale and material. It also handles lighting, texture loading, and animation of the hand's skeleton (bones).
-<div align="center">
-  <img src="images/SmartSignPic5.png" alt="Screenshot" width="50%"> 
-</div>
+## How it works
 
-
-### EventSource: 
-EventSource is used for server-to-client communication, enabling the client to listen for server-sent events (SSE). When the ESP32 sends real-time data, such as sensor values (e.g., flex_sensor or prediction), the client listens for these updates and applies them to the 3D model. This process can involve modifying the position or rotation of the hand model's bones (such as the thumb or index finger) in real-time. SSE provides a simple, one-way communication from the server to the client, ideal for receiving continuous updates without needing to poll the server repeatedly
-
-### XMLHttpRequest: 
-XMLHttpRequest is used for client-to-server communication. When the client needs to initiate an action or request data from the server, it sends an HTTP request (e.g., a GET request). For instance, if the client needs to reset the position of the hand model or make a prediction, the function would send a request to the server to update and/or fetch necessary data. 
-
-### Speech Output: 
-It also includes a speakText function that uses the Web Speech API to convert the received predictions (e.g., hand gesture identification) into speech. This can be muted for convenience 
-
-### ESP32 Server Code:
-Sensor Data Collection: The esp32 read data from the flex sensors and MPU6050 to detect hand movements. This data is then processed and sent to the web client via a json string.
-
-### Web Server: 
-The ESP32 functions as a web server, serving both static files (e.g., hand.glb, textures, JavaScript) and dynamic data (e.g., flex sensor readings, hand pose predictions) via HTTP.
-#### Sample code
-```
-            server.on("/", HTTP_GET, [](AsyncWebServerRequest *request)
-                        { request->send(LittleFS, "/index.html", "text/html"); });
+```mermaid
+flowchart LR
+  subgraph Gloves
+    L[Left glove<br/>ESP32 + 5 flex + MPU6500]
+    R[Right glove<br/>ESP32 + 5 flex + MPU6500]
+  end
+  L -- USB serial, JSON 20×/s --> B[usb_bridge.py<br/>localhost:8000]
+  R -- USB serial, JSON 20×/s --> B
+  B -- Server-Sent Events --> P[Dashboard in the browser]
+  P --> H[3D hands<br/>Three.js]
+  P --> S[Bent / straight per finger<br/>→ word or sentence]
+  S --> V[Speech<br/>Web Speech API]
 ```
 
-This setup allows for real-time interaction with 3D models on the web, where the ESP32 serves as both the sensor data provider and web server. The dynamic updating of the 3D scene in the browser creates an interactive experience where physical actions (such as hand gestures) can be visually represented in real-time while predicting gestures using ML algorithms.
-
+1. **Firmware** (`src/main.cpp`): each ESP32 reads its five flex sensors (16-sample average) and the motion sensor,
+   and prints one JSON reading per line over USB about 20 times a second.
+2. **Bridge** (`usb_bridge.py`): finds each glove's USB port, serves the web page and streams each glove's
+   readings to it. Gloves can be plugged in and out while it runs.
+3. **Dashboard** (`data/`): turns each finger into 0/1, moves the 3D hands, detects waving from the gyro and
+   accelerometer, and holds a shape for 0.8 s before speaking it, once.
 
 ## Hardware
-<div align="center">
- <img src="images/SmartSignPic8.png" alt="Screenshot" width="50%"> 
-</div>
 
-The general schematic can be seen above to recreate the system (ESP32, 5 variable resistors/flex sensors, MPU6050, 5 1kΩ Resistors). We decided to solder our components directly on a PCB board (4cm x 6cm) for simplicity and ease of use; however, you may use a breadboard. You may also notice we used 3D-printed parts alongside velcro to attach the components to the glove. Depending on your preferences and available resources, this design can be realized using custom 3D-printed parts or alternative mounting solutions.
+Per glove:
 
-<div align="center">
-  <img src="images/SmartSignPic2.jpg" alt="Screenshot" width="40%" style="transform: rotate(90deg); display: block;">
-</div>
-
-
-
-## 3D_Hand_Model
-The 3D hand model is loaded in the browser using the GLTFLoader from Three.js, enabling realistic visualization of hand gestures. The model’s properties, such as materials, lighting, and textures, are customized using tools like MeshToonMaterial to enhance its appearance. The hand’s scale and orientation are adjusted to align with real-world movements.
-Real-time sensor data from the ESP32, including finger flexion values and hand orientation readings, are sent to the browser and used to animate the model. These values are mapped to the bones of the 3D hand, allowing the model to mimic physical gestures in real-time. Smooth animations are achieved using GSAP, which ensures that transitions between hand positions are fluid and visually appealing. This integration creates an interactive experience where physical actions are immediately mirrored by the 3D model, making it an effective tool for gesture visualization and interaction.
+| Part | Notes |
+|---|---|
+| ESP32 dev board | CP210x USB, Arduino core 3.x |
+| 5 × flex sensor | one per finger, in a voltage divider to an ADC1 pin |
+| MPU6050 / MPU6500 | I²C on SDA 21, SCL 22 (clones with WHO_AM_I `0x70` are supported) |
+| Resistors + USB cable | the USB cable powers the glove and carries the data |
 
 <div align="center">
- <img src="images/SmartSignPic4.png" alt="Screenshot" width="50%"> 
+<img src="images/SmartSignPic8.png" alt="Wiring schematic: ESP32, five flex sensors, MPU6050" width="55%">
+<img src="images/SmartSignPic1.jpg" alt="Assembled glove" width="25%">
 </div>
 
+Our two gloves ended up wired to different pins, so each glove's finger-to-pin map lives in `data/main.js`:
 
+| Finger | Right glove pin | Left glove pin |
+|---|---|---|
+| Thumb | 35 | 35 |
+| Index | 32 | 36 (VP) |
+| Middle | 39 (VN) | 34 |
+| Ring | 36 (VP) | 32 |
+| Pinky | 34 | 39 (VN) |
 
-## Future_Improvements
-To enhance the system’s functionality and performance, several improvements are planned. First, machine learning algorithms like neural networks will be implemented to improve the accuracy of gesture predictions. These models will be evaluated using metrics such as accuracy and F1-score, enabling a thorough comparison with the existing approach.
-Additionally, a second hand model powered by an external power supply is being developed. This enhancement will allow the device to operate independently of a physical connection after the firmware and filesystem are flashed. Together, these advancements aim to make the system more robust, accurate, and versatile for real-world applications.
+## Quick start
 
-## References
-3-D model on web server: <br>
-https://threejs.org/ <br>
-https://github.com/Kirilbt/hand-armature?tab=readme-ov-file 
+You need [PlatformIO](https://platformio.org/) (`pip install platformio`) and Python 3 with `pyserial`
+(installed with PlatformIO).
 
-ESP32 pinout and functionality: <br>
-https://docs.sunfounder.com/projects/esp32-starter-kit/en/latest/components/component_esp32_extension.html <br>
-https://randomnerdtutorials.com/getting-started-with-esp32/
+**1. Flash each glove** (plug it in, then):
 
-PlatformIO: <br>
-https://docs.platformio.org/en/latest/projectconf/index.html <br>
-https://docs.platformio.org/en/latest/integration/ide/pioide.html
+```bash
+pio run -e right -t upload
+pio run -e left  -t upload
+```
 
+**2. Plug both gloves into the laptop and start the bridge:**
+
+```bash
+python usb_bridge.py
+```
+
+**3. Open <http://localhost:8000>.** The *Left glove* / *Right glove* pills turn green as each glove streams.
+Keep your hands flat and still for the first 2 seconds: each finger learns its resting value then.
+
+> **No gloves?** The **Practice** tab has sliders for every finger, so you can try the whole page without hardware.
+
+<details>
+<summary>Other ways to connect (Wi-Fi, ESP-NOW hub)</summary>
+
+- **Wi-Fi:** set `USE_WIFI = true` and your network in `src/main.cpp`, flash with `-t upload -t uploadfs`, and open
+  `http://right.local`. Networks with client isolation (many college and office networks) block this; use USB.
+- **ESP-NOW hub:** a third ESP32 on the laptop (`pio run -e hub -t upload`) receives both gloves wirelessly.
+  Set `USE_ESPNOW = true` in `src/main.cpp` and the hub's MAC address in `src/glove_link.h`.
+
+</details>
+
+## Using the dashboard
+
+| Tab | What it's for |
+|---|---|
+| **Live** | Each finger's bend, per glove, and a terminal with the raw pin readings and bridge messages |
+| **Calibrate** | Records *hand flat* then *fist* to save each finger's exact range |
+| **Train** | Teach your own signs: pick a name, press *Record 2 seconds*, sign it 5–10 times. Saved in the browser; export/import as JSON |
+| **Practice** | Sliders that bend the 3D fingers without hardware |
+
+The translation box shows the latest sign in large type, with a running line of everything translated so far
+underneath. **Sound on/off** mutes the voice.
+
+## What the signs say
+
+**One glove:** 32 words, the same for either hand:
+
+| Shape | Says | Shape | Says | Shape | Says | Shape | Says |
+|---|---|---|---|---|---|---|---|
+| 00000 | Yes | 01000 | One | 10000 | Good | 11000 | L |
+| 00001 | I | 01001 | Awesome | 10001 | Call me | 11001 | I love you |
+| 00010 | Please | 01010 | Wait | 10010 | Home | 11010 | Come here |
+| 00011 | Thank you | 01011 | Eat | 10011 | Friend | 11011 | Love |
+| 00100 | Sorry | 01100 | Peace | 10100 | Where? | 11100 | Three |
+| 00101 | Help | 01101 | Drink | 10101 | What? | 11101 | See you later |
+| 00110 | Stop | 01110 | Water | 10110 | Go | 11110 | Good morning |
+| 00111 | OK | 01111 | Four | 10111 | Perfect | 11111 | Hello |
+
+**Two gloves:** the left hand picks one of 32 sentences (*Hello, Welcome, Thank you for coming, This is our
+project, Do you have any questions?, …*) and the right hand one of 32 people to address (*everyone, respected
+judges, dear audience, …*, or open hand for the sentence alone). Examples:
+
+| Left | Right | Says |
+|---|---|---|
+| 11111 | 00000 | Hello, everyone. |
+| 00011 | 00100 | Thank you for coming, respected judges. |
+| 01001 | 00110 | This is our project, dear audience. |
+| 11000 | 00000 | Do you have any questions, everyone? |
+
+All 1,024 combinations, with pictures of both hands, are in **[Sign_Guide.docx](Sign_Guide.docx)**. Change any
+phrase in `SIGNS`, `LEFT_SENTENCES` or `RIGHT_AUDIENCE` in `data/main.js`, then run `python make_sign_guide.py`
+to rebuild the guide.
+
+## Tuning a glove
+
+Real flex sensors all read differently. These settings are on each glove in `GLOVES` in `data/main.js`:
+
+| Setting | Example | Meaning |
+|---|---|---|
+| `pins` | `{ thumb: 35, … }` | which ADC pin each finger is wired to |
+| `bendAt` | `{ Middle: 40 }` | fixed raw reading at or above which the finger is bent |
+| `foldBelow` | `{ Pinky: 15 }` | for a sensor that *drops* when bent: at or below this, bent |
+| `bentOn` | `{ Ring: 0.2 }` | bend at 20 % of the finger's learned range instead of 30 % |
+| `gyroAxis`, `gyroSign` | | which gyro axis turns the 3D hand which way |
+
+Fingers without a fixed setting learn their range automatically (or from the Calibrate tab). Wave detection
+sensitivity is `GYRO_MIN_SWING` in `data/model.js`.
+
+## Project structure
+
+```
+src/main.cpp          glove firmware: sensors → JSON over USB (Wi-Fi / ESP-NOW optional)
+src/hub.cpp           optional ESP-NOW hub firmware
+src/glove_link.h      shared ESP-NOW packet format and MAC addresses
+platformio.ini        build envs: right, left, hub
+usb_bridge.py         serves the page and streams both gloves from USB
+data/index.html       dashboard layout
+data/main.js          3D hands, finger logic, translation, training, calibration
+data/model.js         wave detection, sign-trainer KNN, sentence model inference
+data/style.css        dashboard styles
+data/hand.glb         3D hand model
+train_model.py        trains data/model.json from data/SensorData.csv (scikit-learn)
+test_model.mjs        checks the models and wave detection: node test_model.mjs
+make_sign_guide.py    builds Sign_Guide.docx from the phrase tables
+```
+
+## Credits
+
+Built on the [Smart Sign Language Translator Glove](https://github.com/Gill003/Smart-Sign-Language-Translator-Glove)
+by Bhavjot Gill and Arvind Dhaliwal (single glove, ESP32 web server, KNN, 3D hand). This version adds the second glove,
+USB bridge, per-finger 0/1 logic, two-hand sentences, gyro wave detection, in-browser training and the redesigned
+dashboard.
+
+- 3D hand: [Kirilbt/hand-armature](https://github.com/Kirilbt/hand-armature), rendered with [Three.js](https://threejs.org/)
+- Animation: [GSAP](https://gsap.com/) · Voice: Web Speech API
+- ESP32 references: [Random Nerd Tutorials](https://randomnerdtutorials.com/getting-started-with-esp32/),
+  [SunFounder ESP32 kit](https://docs.sunfounder.com/projects/esp32-starter-kit/en/latest/components/component_esp32_extension.html)

@@ -1,57 +1,111 @@
 <!DOCTYPE html>
 <html lang="en">
-    <head>
-        
+  <head>
     <meta charset="UTF-8" />
-        
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#1d0c17" />
+    <title>Glove Translator</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/style.css" />
-        
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable = no"
-    />
-        
-    <meta name="theme-color" content="#6B6AB3" />
-        
-    <title>Hand Pose Simulator</title>
-      
   </head>
-    
+
   <body>
-            <!-- Banner Section -->
-            
-    <div class="top-banner">
-                <button id="reset" onclick="resetPosition(this)">
-        RESET POSITION
-      </button>
-                           <button id="predict" onclick="getPrediction(this)">
-        MAKE PREDICTION
-      </button>
-                
-      <h1 id="prediction">Prediction:</h1>
-                <button id="muteButton" onclick="muteChange(this)">Mute</button>
-            
+    <header class="bar">
+      <p class="brand">Glove Translator</p>
+      <div class="gloves">
+        <span class="glove" id="status-left"><i></i>Left glove <small>Searching</small></span>
+        <span class="glove" id="status-right"><i></i>Right glove <small>Searching</small></span>
+      </div>
+      <button id="muteButton" class="chip" aria-pressed="true" onclick="muteChange(this)">Sound on</button>
+    </header>
+
+    <div class="layout">
+      <main class="stage-col">
+        <div class="content">
+          <canvas class="webgl" aria-label="3D view of both hands"></canvas>
+          <button id="reset" class="chip on-stage" onclick="resetPosition(this)">Reset rotation</button>
+        </div>
+        <section class="sheet" aria-live="polite">
+          <div class="readout">
+            <p id="hint">Hold a sign for a moment to translate it.</p>
+            <h1 id="prediction" class="empty">Your words show up here</h1>
+            <p id="history" aria-live="polite"></p>
+            <div class="meter" aria-hidden="true"><span></span></div>
+          </div>
+          <button id="predict" class="primary big" onclick="getPrediction(this)">Translate sign</button>
+        </section>
+      </main>
+
+      <aside class="panel">
+        <div class="tabs" role="tablist" aria-label="Panels">
+          <button role="tab" aria-selected="true" aria-controls="tab-live" onclick="showTab(this)">Live</button>
+          <button role="tab" aria-selected="false" aria-controls="tab-calibrate" onclick="showTab(this)">Calibrate</button>
+          <button role="tab" aria-selected="false" aria-controls="tab-train" onclick="showTab(this)">Train</button>
+          <button role="tab" aria-selected="false" aria-controls="sim" onclick="showTab(this)">Practice</button>
+        </div>
+
+        <section id="tab-live" role="tabpanel" class="tab-panel live">
+          <div id="fingers"></div>
+          <div class="term-head">
+            <h2>Terminal</h2>
+            <button class="plain small" onclick="pauseTerminal(this)">Pause</button>
+            <button class="plain small" onclick="clearTerminal()">Clear</button>
+          </div>
+          <pre id="pins">No glove data yet.</pre>
+          <pre id="termlog"></pre>
+        </section>
+
+        <section id="tab-calibrate" role="tabpanel" class="tab-panel" hidden>
+          <h2>Calibrate fingers</h2>
+          <p class="note">The fingers already follow your glove: each finger learns its range as you bend it. For the most accurate bends, calibrate: hold your hand flat, then make a fist, when asked.</p>
+          <p id="calStatus" class="note"></p>
+          <div class="row">
+            <button class="primary" onclick="calibrateFingers()">Calibrate</button>
+            <button class="plain" onclick="clearCalibration()">Reset</button>
+          </div>
+        </section>
+
+        <section id="tab-train" role="tabpanel" class="tab-panel" hidden>
+          <h2>Teach signs</h2>
+          <p class="note">Pick a sign, press Record, then sign it within 2 seconds. Record each sign 5–10 times, and record <b>Rest</b> (hand still) too. The model learns from your finger bends and hand motion, and retrains after every recording.</p>
+          <label for="phrase">Sign</label>
+          <input id="phrase" list="phrases" autocomplete="off" />
+          <datalist id="phrases"></datalist>
+          <p id="count"></p>
+          <div class="row">
+            <button class="primary" onclick="recordSign()">Record 2 seconds</button>
+            <button class="plain" onclick="undoSign()">Undo last</button>
+            <button class="plain" onclick="clearSign()">Delete this sign</button>
+          </div>
+          <p id="modelStatus" class="note model-status"></p>
+          <p id="signList" class="note"></p>
+          <div class="row">
+            <button class="plain" onclick="exportSigns()">Export recordings</button>
+            <button class="plain" onclick="document.getElementById('importFile').click()">Import</button>
+          </div>
+          <input id="importFile" type="file" accept=".json" hidden />
+        </section>
+
+        <section id="sim" role="tabpanel" class="tab-panel" hidden>
+          <h2>Practice without gloves</h2>
+          <p class="note">Drag a slider to bend that finger on the 3D hand.</p>
+        </section>
+      </aside>
     </div>
-          
-    <div class="content">        <canvas class="webgl"></canvas>     </div>
-        
+
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.2/dist/gsap.min.js"></script>
-        
-    <script src="https://cdn.jsdelivr.net/npm/tone@14.8.40/build/Tone.js"></script>
-        
     <script type="importmap">
       {
         "imports": {
           "three": "https://cdn.jsdelivr.net/npm/three@0.157.0/build/three.module.js",
           "three/addons/controls/OrbitControls.js": "https://cdn.jsdelivr.net/npm/three@0.157.0/examples/jsm/controls/OrbitControls.js",
           "three/addons/loaders/GLTFLoader.js": "https://cdn.jsdelivr.net/npm/three@0.157.0/examples/jsm/loaders/GLTFLoader.js",
-          "three/examples/jsm/effects/OutlineEffect.js": "https://cdn.jsdelivr.net/npm/three@0.157.0/examples/jsm/effects/OutlineEffect.js",
-          "tweakpane": "https://cdn.jsdelivr.net/npm/tweakpane@3.1.9/dist/tweakpane.min.js"
+          "three/examples/jsm/effects/OutlineEffect.js": "https://cdn.jsdelivr.net/npm/three@0.157.0/examples/jsm/effects/OutlineEffect.js"
         }
       }
     </script>
-        
     <script type="module" src="/main.js"></script>
-      
   </body>
 </html>

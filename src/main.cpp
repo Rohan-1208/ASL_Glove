@@ -17,6 +17,11 @@
 #include <vector>
 #include <LittleFS.h>
 #include <WiFi.h>
+#include <ESPmDNS.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
+#include "glove_link.h"
+#include "soc/rtc_cntl_reg.h"
 #include <FS.h>
 #include <ESPAsyncWebServer.h>
 #include <AsyncTCP.h>
@@ -58,8 +63,8 @@ float gyroYerror = 0.03;
 float gyroZerror = 0.01;
 
 // Connect to your Wi-Fi network using id and password
-const char *ssid = "";
-const char *password = "";
+const char *ssid = "YOUR_WIFI_NAME";
+const char *password = "YOUR_WIFI_PASSWORD";
 
 // Create an instance of the web server
 AsyncWebServer server(80);
@@ -67,11 +72,11 @@ AsyncEventSource events("/events");
 JSONVar readings;
 
 // Initialize pins and variables for flexor sensors
-const int flexorpin = 36;
-const int flexorpin2 = 39;
-const int flexorpin3 = 34;
-const int flexorpin4 = 35;
-const int flexorpin5 = 32;
+const int flexorpin = 34;  // pinky
+const int flexorpin2 = 36; // ring   (VP)
+const int flexorpin3 = 39; // middle (VN)
+const int flexorpin4 = 32; // index
+const int flexorpin5 = 35; // thumb
 float flexorval = 0.0;
 float flexorval2 = 0.0;
 float flexorval3 = 0.0;
@@ -79,17 +84,65 @@ float flexorval4 = 0.0;
 float flexorval5 = 0.0;
 
 // Init MPU6050
+bool hasMPU = false;
+const uint8_t MPU_ADDR = 0x68;
+
+void writeMPU(uint8_t reg, uint8_t value)
+{
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(reg);
+  Wire.write(value);
+  Wire.endTransmission();
+}
+
+// Talk to the MPU6050 registers directly: clone chips (and MPU6500/9250) report a different
+// WHO_AM_I and get rejected by Adafruit's begin(), but use the same registers.
 void initMPU()
 {
-  if (!mpu.begin())
+  Wire.begin();
+  // Retry: after a reset the sensor can miss the first few transactions
+  for (int tries = 0; tries < 10 && !hasMPU; tries++)
   {
-    Serial.println("Failed to find MPU6050 chip");
-    while (1)
-    {
-      delay(10);
-    }
+    delay(100);
+    Wire.beginTransmission(MPU_ADDR);
+    hasMPU = Wire.endTransmission() == 0; // same check as an I2C scan
   }
-  Serial.println("MPU6050 Found!");
+  if (!hasMPU)
+  {
+    Serial.println("No MPU6050 at 0x68 (SDA=21, SCL=22). Continuing without motion data.");
+    return;
+  }
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x75); // WHO_AM_I: 0x68 = genuine MPU6050, other values = clone/MPU6500
+  Wire.endTransmission();
+  Wire.requestFrom(MPU_ADDR, (uint8_t)1);
+  Serial.printf("MPU found, WHO_AM_I=0x%02X\n", Wire.read());
+  writeMPU(0x6B, 0x00); // wake up
+  writeMPU(0x1B, 0x08); // gyro +-500 deg/s
+  writeMPU(0x1C, 0x00); // accel +-2 g
+  writeMPU(0x1A, 0x00); // no low-pass filter (same as Adafruit's 260 Hz default)
+}
+
+// Fill a/g the way Adafruit's getEvent() does: m/s^2 and rad/s
+void readMPU()
+{
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(0x3B);
+  if (Wire.endTransmission() != 0 || Wire.requestFrom(MPU_ADDR, (uint8_t)14) != 14)
+    return;
+  int16_t raw[7];
+  for (int i = 0; i < 7; i++)
+  {
+    uint8_t high = Wire.read(); // separate statements: the read order matters
+    raw[i] = (high << 8) | Wire.read();
+  }
+  const float G = 9.80665f / 16384.0f, DEG = (PI / 180.0f) / 65.5f;
+  a.acceleration.x = raw[0] * G;
+  a.acceleration.y = raw[1] * G;
+  a.acceleration.z = raw[2] * G;
+  g.gyro.x = raw[4] * DEG;
+  g.gyro.y = raw[5] * DEG;
+  g.gyro.z = raw[6] * DEG;
 }
 
 // Struct to store sensor values and label of the data
@@ -317,20 +370,76 @@ void resetQueues()
   }
 }
 
+// ---- ESP-NOW: send every reading to the hub ESP32 on the laptop (see glove_link.h) ----
+// USE_WIFI = true joins the network in ssid/password for the glove's own web page instead; ESP-NOW
+// then follows the router's channel, so the hub would have to match it.
+const bool USE_WIFI = false;
+// USE_ESPNOW = false: readings go over the USB cable only (usb_bridge.py), and the radio stays off,
+// which also avoids its current spikes browning out the glove.
+const bool USE_ESPNOW = false;
+volatile bool resetRequested = false;
+GlovePacket packet;
+
+void onLinkRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len)
+{
+  if (len == 1 && data[0] == 'r') // hub relays the page's Reset rotation button
+    resetRequested = true;
+}
+
+void initLink()
+{
+  if (!USE_WIFI)
+    esp_wifi_set_channel(LINK_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  if (esp_now_init() != ESP_OK)
+  {
+    Serial.println("ESP-NOW: init failed");
+    return;
+  }
+  esp_now_peer_info_t hub = {};
+  memcpy(hub.peer_addr, HUB_MAC, 6);
+  hub.channel = 0; // current channel
+  esp_now_add_peer(&hub);
+  esp_now_register_recv_cb(onLinkRecv);
+  strncpy(packet.glove, GLOVE_NAME, sizeof(packet.glove));
+  Serial.println("ESP-NOW: sending to hub 20:9B:A9:8A:31:58");
+  printMacAndChannel(GLOVE_NAME " glove");
+}
+
 void setup()
 {
+  // The radio's start-up current spike browns out the glove's supply ("Brownout detector was
+  // triggered", endless resets). Don't reset on those short dips; a flat battery still needs charging.
+  // ponytail: hardware fix is a 470-1000 uF capacitor across 3V3/GND and a stronger supply.
+  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
   delay(1000);
   Serial.begin(115200);
 
-  // Connect to Wi-Fi
-  WiFi.begin(ssid, password);
-  while (WiFi.status() != WL_CONNECTED)
+  WiFi.mode(WIFI_STA);
+  WiFi.setTxPower(WIFI_POWER_8_5dBm); // hub is a few metres away: low power, smaller current spikes
+  // Wi-Fi is optional: readings stream over ESP-NOW and USB, so give up after 10 s
+  if (USE_WIFI)
+    WiFi.begin(ssid, password);
+  for (int i = 0; USE_WIFI && i < 10 && WiFi.status() != WL_CONNECTED; i++)
   {
     delay(1000);
     Serial.println("Connecting to WiFi...");
   }
-  Serial.println("Connected to WiFi");
-  Serial.println("IP Address: " + WiFi.localIP().toString());
+  if (WiFi.status() == WL_CONNECTED)
+  {
+    Serial.println("Connected to WiFi");
+    Serial.println("IP Address: " + WiFi.localIP().toString());
+    // Reachable as http://right.local / http://left.local (set per env in platformio.ini)
+    if (MDNS.begin(GLOVE_NAME))
+      Serial.println("mDNS: http://" GLOVE_NAME ".local");
+  }
+  else if (USE_ESPNOW)
+    Serial.println("No WiFi: streaming over ESP-NOW and USB");
+  else
+    Serial.println("No WiFi: streaming over USB");
+  if (USE_ESPNOW)
+    initLink();
+  else if (!USE_WIFI)
+    esp_wifi_stop(); // radio off; the network stack stays up for the web server code
   initMPU();
   // Initialize LittleFS
   if (!LittleFS.begin(true))
@@ -348,6 +457,10 @@ void setup()
 
   server.on("/main.js", HTTP_GET, [](AsyncWebServerRequest *request)
             { request->send(LittleFS, "/main.js", "application/javascript"); });
+  server.on("/model.js", HTTP_GET, [](AsyncWebServerRequest *request)
+            { request->send(LittleFS, "/model.js", "application/javascript"); });
+  server.on("/model.json", HTTP_GET, [](AsyncWebServerRequest *request)
+            { request->send(LittleFS, "/model.json", "application/json"); });
   server.on("/hand.glb", HTTP_GET, [](AsyncWebServerRequest *request)
             { request->send(LittleFS, "/hand.glb", "model/gltf-binary"); });
 
@@ -377,6 +490,8 @@ void setup()
     // and set reconnect delay to 1 second
     client->send("hello!", NULL, millis(), 10000); });
   server.addHandler(&events);
+  // Let the page served by one glove read /events and call /predict on the other glove
+  DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
   // Start the server
   server.begin();
 
@@ -481,8 +596,28 @@ void GetKNN(int k, DataCSV_ML newData)
   }
 }
 
+// Average several ADC reads: one read of these flex sensors wobbles by about +-20 steps
+const int ADC_SAMPLES = 16;
+int readAvg(int pin)
+{
+  // Discard reads after switching pins: with high-resistance sensors the ADC's sampling capacitor
+  // still holds the previous pin's voltage ("ghosting"), which leaks one finger into another
+  for (int i = 0; i < 4; i++)
+    analogRead(pin);
+  long sum = 0;
+  for (int i = 0; i < ADC_SAMPLES; i++)
+    sum += analogRead(pin);
+  return sum / ADC_SAMPLES;
+}
+
 void loop()
 {
+  // 'r' over USB (Reset rotation button via usb_bridge.py) does the same as the /reset route
+  if ((Serial.available() && Serial.read() == 'r') || resetRequested)
+  {
+    gyroX = gyroY = gyroZ = 0;
+    resetRequested = false;
+  }
 
   if (myQueueFlex1.isFull())
   {
@@ -530,17 +665,28 @@ void loop()
   }
   JSONVar readings;
   // Gather readings from sensors and store in JSONVar
-  flexorval = analogRead(flexorpin) * (1.25 / 2700.0);
-  flexorval2 = analogRead(flexorpin2) * (1.25 / 3300.0);
-  flexorval3 = analogRead(flexorpin3) * (1.25 / 3100.0);
-  flexorval4 = analogRead(flexorpin4) * (1.25 / 4095.0);
-  flexorval5 = analogRead(flexorpin5) * (1.25 / 4095.0);
+  flexorval = readAvg(flexorpin) * (1.25 / 2700.0);
+  flexorval2 = readAvg(flexorpin2) * (1.25 / 3300.0);
+  flexorval3 = readAvg(flexorpin3) * (1.25 / 3100.0);
+  flexorval4 = readAvg(flexorpin4) * (1.25 / 4095.0);
+  flexorval5 = readAvg(flexorpin5) * (1.25 / 4095.0);
+  readings["glove"] = GLOVE_NAME;
+  // Raw 0-4095 ADC of every ADC1 pin, so the dashboard terminal can show which pin each finger is on
+  // and calibrate straight/bent per finger. Fingers: thumb 35, index 32, middle 39, ring 36, pinky 34.
+  JSONVar raw;
+  for (int i = 0; i < 5; i++) // the 5 flex sensor pins (36 = VP, 39 = VN)
+  {
+    packet.raw[i] = readAvg(LINK_PINS[i]);
+    raw[String(LINK_PINS[i])] = packet.raw[i];
+  }
+  readings["raw"] = raw;
   readings["thumb"] = String(flexorval5);
   readings["Index"] = String(flexorval4);
   readings["Middle"] = String(flexorval3);
   readings["Ring"] = String(flexorval2);
   readings["Pinky"] = String(flexorval);
-  mpu.getEvent(&a, &g, &temp);
+  if (hasMPU)
+    readMPU();
   float gyroX_temp = g.gyro.x;
   if (abs(gyroX_temp) > gyroXerror)
   {
@@ -572,6 +718,15 @@ void loop()
   {
     // Send Events to the Web Server with the Sensor Readings
     events.send(jsonString.c_str(), "flex_sensor", millis());
+    Serial.println(jsonString); // same reading over USB, one JSON object per line
+    packet.acc[0] = accX;
+    packet.acc[1] = accY;
+    packet.acc[2] = accZ;
+    packet.gyro[0] = gyroX;
+    packet.gyro[1] = gyroY;
+    packet.gyro[2] = gyroZ;
+    if (USE_ESPNOW)
+      esp_now_send(HUB_MAC, (const uint8_t *)&packet, sizeof(packet)); // and to the hub
     lastTime = millis();
 
     myQueueFlex1.enqueue(flexorval);
