@@ -24,7 +24,10 @@ DATA = Path(__file__).parent / 'data'
 # USB-serial chips used on ESP32 boards: CP210x, CH340, FTDI, Espressif native USB
 ESP32_VIDS = {0x10C4, 0x1A86, 0x0403, 0x303A}
 
-latest = {}  # glove name -> (sequence number, JSON line)
+latest = {}  # glove name -> (sequence number, JSON line, time received)
+# Through the ESP-NOW hub both gloves share one port, so a glove that switches off never "unplugs":
+# a glove silent for this long counts as disconnected until it sends again.
+SILENT_S = 2
 ports = {}  # glove name -> open serial port, for commands like reset
 open_ports = set()
 lock = threading.Lock()
@@ -64,8 +67,8 @@ def read_glove(device):
                 log(f'{device}: {name} glove streaming')
                 names.add(name)
             with lock:
-                seq = latest.get(name, (0, ''))[0] + 1
-                latest[name] = (seq, line)
+                seq = latest.get(name, (0,))[0] + 1
+                latest[name] = (seq, line, time.time())
                 ports[name] = ser
     except serial.SerialException as e:
         log(f'{device}: closed ({e.__class__.__name__})')
@@ -115,8 +118,8 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def stream(self, name):
-        # Hold the request until that glove is plugged in, so the page shows "Searching", not "Connected"
-        while name not in latest:
+        # Hold the request until that glove is sending, so the page shows "Searching", not "Connected"
+        while not self.live(name):
             time.sleep(0.2)
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
@@ -125,10 +128,12 @@ class Handler(SimpleHTTPRequestHandler):
         sent = 0
         try:
             while True:
+                if not self.live(name):
+                    return  # unplugged or silent: closing makes the page show "Not found" and retry
                 with lock:
-                    seq, line = latest.get(name, (None, None))
+                    seq, line, _ = latest.get(name, (None, None, None))
                 if seq is None:
-                    return  # unplugged: closing makes the page show "Not found" and retry
+                    return
                 if seq != sent:
                     self.wfile.write(f'event: flex_sensor\ndata: {line}\n\n'.encode())
                     self.wfile.flush()
@@ -136,6 +141,12 @@ class Handler(SimpleHTTPRequestHandler):
                 time.sleep(0.02)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass  # page closed
+
+    @staticmethod
+    def live(name):
+        with lock:
+            reading = latest.get(name)
+        return reading is not None and time.time() - reading[2] < SILENT_S
 
     def stream_log(self):
         self.send_response(200)
