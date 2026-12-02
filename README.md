@@ -112,12 +112,13 @@ Keep your hands flat and still for the first 2 seconds: each finger learns its r
 > **No gloves?** The **Practice** tab has sliders for every finger, so you can try the whole page without hardware.
 
 <details>
-<summary>Other ways to connect (Wi-Fi, ESP-NOW hub)</summary>
+<summary>Other ways to connect (ESP-NOW wireless hub, Wi-Fi)</summary>
 
 - **Wi-Fi:** set `USE_WIFI = true` and your network in `src/main.cpp`, flash with `-t upload -t uploadfs`, and open
   `http://right.local`. Networks with client isolation (many college and office networks) block this; use USB.
-- **ESP-NOW hub:** a third ESP32 on the laptop (`pio run -e hub -t upload`) receives both gloves wirelessly.
-  Set `USE_ESPNOW = true` in `src/main.cpp` and the hub's MAC address in `src/glove_link.h`.
+- **ESP-NOW hub (wireless, on by default):** a third ESP32 on the laptop (`pio run -e hub -t upload`) receives
+  both gloves over ESP-NOW, so the gloves can run on battery; `usb_bridge.py` reads the hub like a glove. The hub's
+  MAC address is set in `src/glove_link.h`. Set `USE_ESPNOW = false` in `src/main.cpp` for USB only.
 
 </details>
 

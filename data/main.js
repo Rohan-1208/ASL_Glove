@@ -274,7 +274,7 @@ const autoRange = (glove, f, raw) => {
 }
 
 // Median of the last few raw readings per finger: drops single spikes (e.g. a loose wire reading 0)
-const MEDIAN_OF = 5 // calibration knob: higher = steadier but slower to follow a bend
+const MEDIAN_OF = 7 // calibration knob: higher = steadier but slower to follow a bend
 const despike = (glove, f, raw) => {
   glove.hist ??= {}
   const h = (glove.hist[f] ??= [])

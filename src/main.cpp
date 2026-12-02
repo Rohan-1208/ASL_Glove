@@ -376,7 +376,7 @@ void resetQueues()
 const bool USE_WIFI = false;
 // USE_ESPNOW = false: readings go over the USB cable only (usb_bridge.py), and the radio stays off,
 // which also avoids its current spikes browning out the glove.
-const bool USE_ESPNOW = false;
+const bool USE_ESPNOW = true;
 volatile bool resetRequested = false;
 GlovePacket packet;
 
